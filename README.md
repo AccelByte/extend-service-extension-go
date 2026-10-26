@@ -254,6 +254,11 @@ To be able to see the how the observability works in this template project in
 local development environment, there are few things that need be setup before 
 performing test.
 
+> :exclamation: Traces are exported via OTLP, set `OTEL_EXPORTER_OTLP_ENDPOINT` to a
+> reachable OTLP collector endpoint (e.g. `http://localhost:4317`) to enable them — the
+> app boots with tracing disabled otherwise. Whether the `grpc-plugin-dependencies` stack
+> below exposes an OTLP receiver has not yet been confirmed.
+
 1. Uncomment loki logging driver in [docker-compose.yaml](docker-compose.yaml)
 
    ```
