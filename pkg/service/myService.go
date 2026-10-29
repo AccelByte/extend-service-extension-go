@@ -7,7 +7,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"extend-custom-guild-service/pkg/observability"
 	pb "extend-custom-guild-service/pkg/pb"
@@ -67,8 +66,6 @@ func (g MyServiceServerImpl) CreateOrUpdateGuildProgress(
 	guildProgressValue := req.GuildProgress
 	guildProgress, err := g.storage.SaveGuildProgress(ctx, namespace, guildProgressKey, guildProgressValue)
 	if err != nil {
-		observability.RecordError(ctx, err, "failed to save guild progress",
-			slog.String(observability.AttrGuildID, guildID))
 		return nil, status.Errorf(codes.Internal, "Error updating guild progress: %v", err)
 	}
 
@@ -100,8 +97,6 @@ func (g MyServiceServerImpl) GetGuildProgress(
 
 	guildProgress, err := g.storage.GetGuildProgress(ctx, namespace, guildProgressKey)
 	if err != nil {
-		observability.RecordError(ctx, err, "failed to get guild progress",
-			slog.String(observability.AttrGuildID, guildID))
 		return nil, status.Errorf(codes.Internal, "Error getting guild progress: %v", err)
 	}
 
