@@ -8,8 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"extend-custom-guild-service/pkg/service"
-	"extend-custom-guild-service/pkg/storage"
 	"fmt"
 	"log"
 	"log/slog"
@@ -21,6 +19,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"extend-custom-guild-service/pkg/service"
+	"extend-custom-guild-service/pkg/storage"
 
 	"github.com/go-openapi/loads"
 
@@ -71,10 +72,12 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Set Tracer Provider. Rule 2: observability never blocks boot — InitTracing starts the app
-	// normally with tracing disabled when no OTLP endpoint is configured.
+	// Set Tracer Provider. Observability never blocks boot — InitTracing starts the app normally
+	// with tracing disabled when no OTLP endpoint is configured.
+	// service.name is OTEL_SERVICE_NAME verbatim, so every language reports the same name for the
+	// same app. The Extend platform sets it to the app name.
 	if val := common.GetEnv("OTEL_SERVICE_NAME", ""); val != "" {
-		serviceName = "extend-app-se-" + strings.ToLower(val)
+		serviceName = val
 	}
 	shutdownTracing, err := observability.InitTracing(ctx, serviceName, appVersion, observability.AppTypeServiceExtension)
 	if err != nil {
@@ -88,7 +91,7 @@ func main() {
 		}
 	}()
 
-	// Trace every outgoing HTTP call globally, including AGS SDK calls (Rule 8).
+	// Trace every outgoing HTTP call globally, including AGS SDK calls.
 	http.DefaultTransport = observability.NewTracingRoundTripper()
 
 	loggingOptions := []logging.Option{
@@ -205,7 +208,6 @@ func main() {
 	}()
 	logger.Info("serving prometheus metrics", "port", metricsPort, "endpoint", metricsEndpoint)
 
-
 	// Start gRPC Server
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", grpcServerPort))
 	if err != nil {
@@ -244,7 +246,7 @@ func newGRPCGatewayHTTPServer(
 	loggedMux := loggingMiddleware(logger, mux)
 
 	// Wrap with otelhttp so the gateway's HTTP hop gets a SERVER span and inbound
-	// W3C/B3 trace headers are extracted (Rule 8 — this hop was previously uninstrumented).
+	// W3C/B3 trace headers are extracted.
 	// It must wrap loggedMux, not the other way around, so the span is already in the
 	// request context by the time loggingMiddleware logs the trace_id.
 	tracedMux := otelhttp.NewHandler(loggedMux, "extend-gateway")
@@ -273,7 +275,7 @@ func loggingMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		next.ServeHTTP(w, r)
 		duration := time.Since(start)
-		// Rule 9: the *Context variant is what lets trace_id/span_id attach to this line.
+		// The *Context variant is what lets trace_id/span_id attach to this line.
 		logger.InfoContext(r.Context(), "HTTP request",
 			"method", r.Method,
 			"path", r.URL.Path,

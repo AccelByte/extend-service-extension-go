@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// RecordError is the one way to report a fault (Rule 7). It does exactly three things, so they
+// RecordError is the one way to report a fault. It does exactly three things, so they
 // cannot drift apart:
 //
 //  1. sets span status to ERROR with a short, low-cardinality description;
@@ -41,7 +41,7 @@ func RecordError(ctx context.Context, err error, msg string, attrs ...slog.Attr)
 // RecordClientError records an *expected* client-fault outcome — NOT_FOUND, ALREADY_EXISTS,
 // INVALID_ARGUMENT, any 4xx that is a valid result rather than a bug.
 //
-// Per Rule 7 it deliberately leaves span status UNSET and logs at WARN: marking these ERROR is
+// It deliberately leaves span status UNSET and logs at WARN: marking these ERROR is
 // what turns a dashboard red for traffic that is working as designed. The outcome is still
 // visible on the span as an event plus error.type.
 func RecordClientError(ctx context.Context, err error, msg string, attrs ...slog.Attr) {

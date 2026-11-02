@@ -18,9 +18,9 @@ import (
 )
 
 // NewTracingRoundTripper returns an http.RoundTripper that starts a CLIENT span and injects
-// trace context into outgoing request headers for every call made through it (Rule 8 — outbound
-// clients, including AGS SDK calls, MUST be instrumented). It uses the app's single tracer
-// (Rule 3) rather than a separately named scope.
+// trace context into outgoing request headers for every call made through it, so outbound
+// calls, including AGS SDK calls, stay part of the request's trace. It uses the app's single
+// tracer rather than a separately named scope.
 func NewTracingRoundTripper() http.RoundTripper {
 	return &tracingRoundTripper{base: http.DefaultTransport}
 }
@@ -30,7 +30,7 @@ type tracingRoundTripper struct {
 }
 
 func (t *tracingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Rule 4: the span name must stay low-cardinality — just the method. The AGS SDK embeds
+	// Keep the span name low-cardinality — just the method. The AGS SDK embeds
 	// namespace and record keys in the path, so interpolating req.URL.Path here would mint a
 	// unique span name per guild/namespace. The path lives in the url.full attribute instead.
 	ctx, span := Tracer().Start(req.Context(), req.Method,

@@ -23,7 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// tracerScope is the single instrumentation scope for this app (Rule 3). It is set to the
+// tracerScope is the single instrumentation scope for this app. It is set to the
 // service name by InitTracing; one tracer per app, never one per package.
 var tracerScope = "extend-app"
 
@@ -32,13 +32,13 @@ func Tracer() trace.Tracer { return otel.Tracer(tracerScope) }
 
 // InitTracing wires the OTLP exporter, resource and propagators, and returns a shutdown func.
 //
-// Per Rule 2 the app starts normally with tracing disabled when no OTLP endpoint is configured
-// — observability never blocks boot. Propagators are installed either way, so inbound trace
+// The app starts normally with tracing disabled when no OTLP endpoint is configured —
+// observability never blocks boot. Propagators are installed either way, so inbound trace
 // context still reaches the logs and any instrumented downstream.
 func InitTracing(ctx context.Context, serviceName, version, appType string) (func(context.Context) error, error) {
 	tracerScope = serviceName
 
-	// Rule 2: tracecontext, baggage, b3multi — in that order. B3 MUST inject the multi-header
+	// Propagators: tracecontext, baggage, b3multi — in that order. B3 MUST inject the multi-header
 	// encoding: the Java Extend template runs the ADOT agent with -Dotel.propagators=b3multi and
 	// will not read b3's single-header default.
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
@@ -67,8 +67,8 @@ func InitTracing(ctx context.Context, serviceName, version, appType string) (fun
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(res),
-		// Rule 0: always-on locally. The Extend platform samples (1% of non-error traces) on its
-		// side; sampling here too would sample twice.
+		// Keep every span here. The Extend platform applies its own sampling downstream; sampling
+		// here too would sample twice.
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
 	)
 	otel.SetTracerProvider(tp)
@@ -106,7 +106,7 @@ func newResource(ctx context.Context, serviceName, version, appType string) (*re
 		attribute.String(AttrExtendAppType, appType),
 	}
 
-	// Rule 1: deployment.environment.name, not a bare "environment" key. Never set the reserved
+	// Use deployment.environment.name, not a bare "environment" key. Never set the reserved
 	// platform labels (environment_name, app_name, game_namespace, ...) — the platform injects
 	// those and overwrites anything sent here.
 	if env := os.Getenv("DEPLOYMENT_ENVIRONMENT"); env != "" {
@@ -115,14 +115,14 @@ func newResource(ctx context.Context, serviceName, version, appType string) (*re
 
 	return resource.Merge(
 		resource.Default(),
-		resource.NewWithAttributes(semconv.SchemaURL, attrs...),
+		resource.NewSchemaless(attrs...),
 	)
 }
 
 // StartSpan is the one way to create a manual span.
 //
-// Name it [package.]Type.Method (Rule 4), using the proto method name where one exists so the
-// Go, Java, Python and C# ports of this app emit identical span names. Never interpolate an ID
+// Name it [package.]Type.Method, using the proto method name where one exists so versions of
+// this app in other languages emit identical span names. Never interpolate an ID
 // into the name — that belongs in an attribute.
 func StartSpan(ctx context.Context, name string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
 	return Tracer().Start(ctx, name, opts...)
@@ -133,7 +133,7 @@ func StartSpan(ctx context.Context, name string, opts ...trace.SpanStartOption) 
 func SpanFromContext(ctx context.Context) trace.Span { return trace.SpanFromContext(ctx) }
 
 // DetachContext keeps the trace but drops cancellation and deadlines, for fire-and-forget work
-// (Rule 8). The span context is round-tripped through a carrier into a fresh root context, so a
+// The span context is round-tripped through a carrier into a fresh root context, so a
 // goroutine outliving its request stays linked to the trace without inheriting its deadline.
 //
 //	go func() {
@@ -152,7 +152,7 @@ func DetachContext(ctx context.Context) context.Context {
 }
 
 // InjectCarrier serialises the active trace context into a map suitable for a message or event
-// payload field (Rule 8), for event-handler apps.
+// payload field, for event-handler apps.
 func InjectCarrier(ctx context.Context) map[string]string {
 	carrier := propagation.MapCarrier{}
 	otel.GetTextMapPropagator().Inject(ctx, carrier)

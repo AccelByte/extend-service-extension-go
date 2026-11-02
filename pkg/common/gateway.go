@@ -29,7 +29,7 @@ func NewGateway(ctx context.Context, grpcServerEndpoint string, basePath string)
 		// Without this, the span the gateway's otelhttp handler starts for the inbound REST
 		// request never reaches the backend gRPC SERVER span — the dial below is a real RPC
 		// hop, and otelgrpc needs its own client-side handler to inject trace context into the
-		// outgoing gRPC metadata (Rule 8).
+		// outgoing gRPC metadata.
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 	}
 	err := pb.RegisterServiceHandlerFromEndpoint(ctx, mux, grpcServerEndpoint, opts)

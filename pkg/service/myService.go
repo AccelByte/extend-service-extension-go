@@ -48,7 +48,7 @@ func (g MyServiceServerImpl) CreateOrUpdateGuildProgress(
 		attribute.String(observability.AttrAGSNamespace, req.GetNamespace()),
 	)
 
-	// Rule 4: [package.]Type.Method, proto method name, identical across languages.
+	// Span name is [package.]Type.Method using the proto method name, identical across languages.
 	ctx, span := observability.StartSpan(ctx, "GuildService.CreateOrUpdateGuildProgress")
 	defer span.End()
 
@@ -81,7 +81,7 @@ func (g MyServiceServerImpl) GetGuildProgress(
 		attribute.String(observability.AttrAGSNamespace, req.GetNamespace()),
 	)
 
-	// Rule 4: [package.]Type.Method, proto method name, identical across languages.
+	// Span name is [package.]Type.Method using the proto method name, identical across languages.
 	ctx, span := observability.StartSpan(ctx, "GuildService.GetGuildProgress")
 	defer span.End()
 

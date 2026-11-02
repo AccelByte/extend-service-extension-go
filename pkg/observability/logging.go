@@ -16,7 +16,7 @@ import (
 
 type loggerKey struct{}
 
-// InitLogging installs a JSON slog logger on stdout as the process default (Rule 9).
+// InitLogging installs a JSON slog logger on stdout as the process default.
 //
 // Field names are normalised to the required shape: timestamp, level, message — plus trace_id
 // and span_id, injected per record by traceHandler whenever a span is active.

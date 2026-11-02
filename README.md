@@ -40,6 +40,8 @@ Customizing your Extend Service Extension app involves modifying the `service.pr
 │   ├── common
 │   │   ├── authServerInterceptor.go    # gRPC server interceptor for access token authentication and authorization
 │   │   ├── ...
+│   ├── observability    # Tracing and structured logging helpers
+│   │   └── ...
 │   ├── pb    # gRPC stubs generated from gRPC server protobuf
 │   │   └── ...
 │   ├── proto
@@ -51,6 +53,11 @@ Customizing your Extend Service Extension app involves modifying the `service.pr
 │   └── ...
 └── ...
 ```
+
+Traces and logs are produced by the helpers in `pkg/observability`. Before you add spans or log
+lines to your own endpoints, read [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md): it explains the
+conventions this app follows (span naming, attributes, error recording, log fields) so your traces
+stay consistent with the rest of the Extend platform.
 
 ## Prerequisites
 
@@ -254,10 +261,22 @@ To be able to see the how the observability works in this template project in
 local development environment, there are few things that need be setup before 
 performing test.
 
-> :exclamation: Traces are exported via OTLP, set `OTEL_EXPORTER_OTLP_ENDPOINT` to a
-> reachable OTLP collector endpoint (e.g. `http://localhost:4317`) to enable them — the
-> app boots with tracing disabled otherwise. Whether the `grpc-plugin-dependencies` stack
-> below exposes an OTLP receiver has not yet been confirmed.
+> :exclamation: **Traces are exported via OTLP and stay disabled until an endpoint is set.**
+> The `grpc-plugin-dependencies` stack below receives traces in Zipkin format only, so to view
+> this app's traces locally, run [grafana/otel-lgtm](https://github.com/grafana/docker-otel-lgtm),
+> which bundles an OTLP collector, Tempo and Grafana:
+>
+> ```
+> docker run --rm -p 3000:3000 -p 4317:4317 -p 4318:4318 grafana/otel-lgtm
+> ```
+>
+> Then set `OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4317` in `.env`. Use
+> `host.docker.internal` rather than `localhost`, because the app runs in a container where
+> `localhost` refers to the container itself. Traces appear under Explore → Tempo in Grafana at
+> http://localhost:3000. `otel-lgtm` and `grpc-plugin-dependencies` both use port 3000, so
+> run one at a time.
+>
+> For the conventions these traces and logs follow, see [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 
 1. Uncomment loki logging driver in [docker-compose.yaml](docker-compose.yaml)
 
