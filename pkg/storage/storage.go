@@ -44,7 +44,7 @@ func (c *CloudsaveStorage) SaveGuildProgress(ctx context.Context, namespace stri
 
 	span.SetAttributes(
 		attribute.String(observability.AttrDBSystemName, "accelbyte.cloudsave"),
-		attribute.String(observability.AttrDBOperationName, "POST"),
+		attribute.String(observability.AttrDBOperationName, "save"),
 		attribute.String(observability.AttrDBCollectionName, guildProgressCollection),
 		attribute.String(observability.AttrGuildID, value.GetGuildId()),
 	)
@@ -77,7 +77,7 @@ func (c *CloudsaveStorage) GetGuildProgress(ctx context.Context, namespace strin
 
 	span.SetAttributes(
 		attribute.String(observability.AttrDBSystemName, "accelbyte.cloudsave"),
-		attribute.String(observability.AttrDBOperationName, "GET"),
+		attribute.String(observability.AttrDBOperationName, "get"),
 		attribute.String(observability.AttrDBCollectionName, guildProgressCollection),
 	)
 

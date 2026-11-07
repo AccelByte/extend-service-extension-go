@@ -155,7 +155,8 @@ func hasSecurityScheme(methodOptions protoreflect.ProtoMessage, schemeName strin
 	return false
 }
 
-func getNamespace() string {
+// GetNamespace returns the namespace this app is deployed to.
+func GetNamespace() string {
 	return GetEnv("AB_NAMESPACE", "accelbyte")
 }
 
@@ -181,7 +182,7 @@ func checkAuthorizationMetadata(ctx context.Context, permission *iam.Permission)
 		return status.Error(codes.Unauthenticated, "authorization header or cookie is missing")
 	}
 
-	namespace := getNamespace()
+	namespace := GetNamespace()
 	if err := Validator.Validate(token, permission, &namespace, nil); err != nil {
 		return status.Error(codes.PermissionDenied, err.Error())
 	}

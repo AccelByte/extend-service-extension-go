@@ -20,22 +20,22 @@ import (
 	"syscall"
 	"time"
 
+	"extend-custom-guild-service/pkg/common"
+	"extend-custom-guild-service/pkg/observability"
+	pb "extend-custom-guild-service/pkg/pb"
 	"extend-custom-guild-service/pkg/service"
 	"extend-custom-guild-service/pkg/storage"
 
-	"github.com/go-openapi/loads"
-
-	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/cloudsave"
-
-	"extend-custom-guild-service/pkg/common"
-	"extend-custom-guild-service/pkg/observability"
-
-	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/repository"
-
 	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/factory"
+	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/repository"
+	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/cloudsave"
 	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/iam"
+	sdkAuth "github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/utils/auth"
+	"github.com/go-openapi/loads"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	prometheusGrpc "github.com/grpc-ecosystem/go-grpc-prometheus"
 	"github.com/prometheus/client_golang/prometheus"
+	prometheusCollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -43,12 +43,6 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
-
-	pb "extend-custom-guild-service/pkg/pb"
-
-	sdkAuth "github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/utils/auth"
-	prometheusGrpc "github.com/grpc-ecosystem/go-grpc-prometheus"
-	prometheusCollectors "github.com/prometheus/client_golang/prometheus/collectors"
 )
 
 const (
@@ -63,10 +57,12 @@ var (
 	appVersion  = common.GetEnv("APP_VERSION", "dev")
 	logLevelStr = common.GetEnv("LOG_LEVEL", "info")
 	logFormat   = common.GetEnv("LOG_FORMAT", "json")
-	basePath    = common.GetBasePath()
+	basePath    string
 )
 
 func main() {
+	basePath = common.GetBasePath()
+
 	logger := observability.InitLogging(logFormat, logLevelStr)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -79,7 +75,7 @@ func main() {
 	if val := common.GetEnv("OTEL_SERVICE_NAME", ""); val != "" {
 		serviceName = val
 	}
-	shutdownTracing, err := observability.InitTracing(ctx, serviceName, appVersion, observability.AppTypeServiceExtension)
+	shutdownTracing, err := observability.InitTracing(ctx, serviceName, appVersion, observability.AppTypeServiceExtension, common.GetNamespace())
 	if err != nil {
 		logger.WarnContext(ctx, "tracing disabled", slog.String("error", err.Error()))
 	}
@@ -151,6 +147,17 @@ func main() {
 	if err != nil {
 		logger.Error("error unable to login using clientId and clientSecret", "error", err)
 		os.Exit(1)
+	}
+
+	// Check that this app's client can validate access tokens, so a missing permission shows up
+	// here instead of as denied requests
+	if common.Validator != nil {
+		appToken, err := tokenRepo.GetToken()
+		if err != nil || appToken.AccessToken == nil {
+			logger.Error("unable to read the app's access token to check its permissions", "error", err)
+		} else if err := common.CheckValidatorPermissions(*appToken.AccessToken); err != nil {
+			logger.Error("the app's client is missing permissions needed to validate access tokens, so requests may be denied", "error", err)
+		}
 	}
 
 	// Initialize the AccelByte CloudSave service

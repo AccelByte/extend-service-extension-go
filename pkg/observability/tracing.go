@@ -35,7 +35,7 @@ func Tracer() trace.Tracer { return otel.Tracer(tracerScope) }
 // The app starts normally with tracing disabled when no OTLP endpoint is configured —
 // observability never blocks boot. Propagators are installed either way, so inbound trace
 // context still reaches the logs and any instrumented downstream.
-func InitTracing(ctx context.Context, serviceName, version, appType string) (func(context.Context) error, error) {
+func InitTracing(ctx context.Context, serviceName, version, appType, namespace string) (func(context.Context) error, error) {
 	tracerScope = serviceName
 
 	// Propagators: tracecontext, baggage, b3multi — in that order. B3 MUST inject the multi-header
@@ -59,7 +59,7 @@ func InitTracing(ctx context.Context, serviceName, version, appType string) (fun
 		return noop, fmt.Errorf("creating OTLP trace exporter: %w", err)
 	}
 
-	res, err := newResource(ctx, serviceName, version, appType)
+	res, err := newResource(ctx, serviceName, version, appType, namespace)
 	if err != nil {
 		return noop, fmt.Errorf("building otel resource: %w", err)
 	}
@@ -99,11 +99,14 @@ func newExporter(ctx context.Context) (*otlptrace.Exporter, error) {
 	}
 }
 
-func newResource(ctx context.Context, serviceName, version, appType string) (*resource.Resource, error) {
+func newResource(ctx context.Context, serviceName, version, appType, namespace string) (*resource.Resource, error) {
 	attrs := []attribute.KeyValue{
 		semconv.ServiceName(serviceName),
 		semconv.ServiceVersion(version),
 		attribute.String(AttrExtendAppType, appType),
+		// The namespace this app is deployed to, which is fixed for the process. It is not the
+		// namespace in the request: the caller chooses that one.
+		attribute.String(AttrAGSNamespace, namespace),
 	}
 
 	// Use deployment.environment.name, not a bare "environment" key. Never set the reserved

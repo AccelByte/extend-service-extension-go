@@ -43,11 +43,6 @@ func NewMyServiceServer(
 func (g MyServiceServerImpl) CreateOrUpdateGuildProgress(
 	ctx context.Context, req *pb.CreateOrUpdateGuildProgressRequest,
 ) (*pb.CreateOrUpdateGuildProgressResponse, error) {
-	// Annotate the otelgrpc SERVER span with what instrumentation cannot know.
-	observability.SpanFromContext(ctx).SetAttributes(
-		attribute.String(observability.AttrAGSNamespace, req.GetNamespace()),
-	)
-
 	// Span name is [package.]Type.Method using the proto method name, identical across languages.
 	ctx, span := observability.StartSpan(ctx, "GuildService.CreateOrUpdateGuildProgress")
 	defer span.End()
@@ -76,11 +71,6 @@ func (g MyServiceServerImpl) CreateOrUpdateGuildProgress(
 func (g MyServiceServerImpl) GetGuildProgress(
 	ctx context.Context, req *pb.GetGuildProgressRequest,
 ) (*pb.GetGuildProgressResponse, error) {
-	// Annotate the otelgrpc SERVER span with what instrumentation cannot know.
-	observability.SpanFromContext(ctx).SetAttributes(
-		attribute.String(observability.AttrAGSNamespace, req.GetNamespace()),
-	)
-
 	// Span name is [package.]Type.Method using the proto method name, identical across languages.
 	ctx, span := observability.StartSpan(ctx, "GuildService.GetGuildProgress")
 	defer span.End()

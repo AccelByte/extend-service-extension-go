@@ -59,6 +59,9 @@ The exporter also honours the other standard `OTEL_EXPORTER_OTLP_*` variables (h
 timeouts), as described in the
 [OpenTelemetry exporter configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/).
 
+Propagators are set in code, in `tracing.go`. This app ignores `OTEL_PROPAGATORS`, so any value set
+for it, including the one the Extend platform provides, has no effect here.
+
 > **Deployed apps:** support for OTLP trace export on the Extend platform is still being rolled
 > out. Until it reaches your environment, tracing stays disabled in deployed apps built from this
 > version of the template. The app runs normally, and logs still carry `trace_id` and `span_id`
@@ -78,7 +81,7 @@ earlier version, these are the differences:
 | Trace export | Zipkin, to `OTEL_EXPORTER_ZIPKIN_ENDPOINT` | OTLP, to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC by default). `OTEL_EXPORTER_ZIPKIN_ENDPOINT` is no longer read. |
 | Tracing when no endpoint is set | Tried to export to `http://localhost:9411` by default | Disabled cleanly; propagators are still installed so incoming trace IDs still reach the logs |
 | `service.name` | `extend-app-se-` + the lowercased `OTEL_SERVICE_NAME` | `OTEL_SERVICE_NAME` exactly as given, the same in every language |
-| Resource attributes | `service.name` only | Also `service.version`, `extend.app.type`, the OpenTelemetry SDK defaults, and optionally `deployment.environment.name` |
+| Resource attributes | `service.name` only | Also `service.version`, `extend.app.type`, `ags.namespace`, the OpenTelemetry SDK defaults, and optionally `deployment.environment.name` |
 | Propagators | B3 single-header, then W3C Trace Context and Baggage | W3C Trace Context, W3C Baggage, then B3 **multi-header** |
 | REST gateway | Not instrumented: the REST leg had no span, and the caller's trace context was dropped before it reached the gRPC server | Instrumented on both sides of the gateway → gRPC hop, so a REST call and its caller share one trace |
 | Outbound HTTP spans | Named `METHOD /path` (a new span name per namespace or record key); full URL recorded as-is | Named by method only; the path is in `url.full`, with every query-parameter value redacted |
@@ -112,6 +115,7 @@ The rest of this document refers to these files by name:
 | File | What it holds |
 |---|---|
 | [`main.go`](../main.go) | Tracing and logging setup at startup, the traced gateway handler, the global outbound transport |
+| [`main_test.go`](../main_test.go) | Checks that a request's trace and baggage survive the gateway, the gRPC server and an outbound call |
 | [`pkg/observability/tracing.go`](../pkg/observability/tracing.go) | Exporter, resource, propagators, `StartSpan`, `DetachContext` |
 | [`pkg/observability/transport.go`](../pkg/observability/transport.go) | CLIENT spans for outbound HTTP calls, `redactURL` |
 | [`pkg/observability/errors.go`](../pkg/observability/errors.go) | `RecordError`, `RecordClientError` |
@@ -126,7 +130,7 @@ The rest of this document refers to these files by name:
 | # | What it requires | Where it's applied here |
 |---|---|---|
 | 0 — span budget | Sample everything in the app; spend span detail on errors, not happy-path noise | `tracing.go`: `sdktrace.WithSampler(sdktrace.AlwaysSample())`. The platform applies its own sampling downstream, so the app itself keeps every span |
-| 1 — service identity | `service.name` from `OTEL_SERVICE_NAME`, as-is; `deployment.environment.name` (not a bare `environment` key); never set the platform's reserved labels | `tracing.go: newResource` sets `service.name`, `service.version`, `extend.app.type` and, if configured, `deployment.environment.name`. It sets no reserved labels (`environment_name`, `product`, `scenario`, `union_namespace`, `game_namespace`, `app_name`, `job`, `instance`): the platform sets those itself and overwrites anything the app sends |
+| 1 — service identity | `service.name` from `OTEL_SERVICE_NAME`, as-is; `deployment.environment.name` (not a bare `environment` key); never set the platform's reserved labels | `tracing.go: newResource` sets `service.name`, `service.version`, `extend.app.type`, `ags.namespace` (the namespace the app is deployed to, from `AB_NAMESPACE`) and, if configured, `deployment.environment.name`. It sets no reserved labels (`environment_name`, `product`, `scenario`, `union_namespace`, `game_namespace`, `app_name`, `job`, `instance`): the platform sets those itself and overwrites anything the app sends |
 | 2 — exporter & propagation | OTLP exporter; propagators `tracecontext, baggage, b3multi`; startup never blocks on tracing | `tracing.go: InitTracing` disables tracing cleanly when no OTLP endpoint is configured, and installs propagators either way, so inbound trace context still reaches the logs |
 | 3 — instrumentation scope | One tracer per app, not one per package or class | `tracing.go: Tracer()` / `tracerScope`: a single scope, set once in `InitTracing` |
 | 4 — span naming | `[package.]Type.Method`, low-cardinality, never an interpolated ID | `myService.go`: `GuildService.CreateOrUpdateGuildProgress`, `GuildService.GetGuildProgress`. `storage.go`: `CloudsaveStorage.{Save,Get}GuildProgress`. `transport.go`: the client span name is just `req.Method`, because SDK URLs embed namespace and record keys in the path; the path goes in the `url.full` attribute instead |
