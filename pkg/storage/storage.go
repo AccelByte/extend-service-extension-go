@@ -7,15 +7,20 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"extend-custom-guild-service/pkg/observability"
 	pb "extend-custom-guild-service/pkg/pb"
 
 	"github.com/AccelByte/accelbyte-go-sdk/cloudsave-sdk/pkg/cloudsaveclientmodels"
 
 	"github.com/AccelByte/accelbyte-go-sdk/cloudsave-sdk/pkg/cloudsaveclient/admin_game_record"
 	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/cloudsave"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+const guildProgressCollection = "guild-progress"
 
 type Storage interface {
 	GetGuildProgress(ctx context.Context, namespace string, key string) (*pb.GuildProgress, error)
@@ -33,6 +38,17 @@ func NewCloudSaveStorage(csStorage *cloudsave.AdminGameRecordService) *Cloudsave
 }
 
 func (c *CloudsaveStorage) SaveGuildProgress(ctx context.Context, namespace string, key string, value *pb.GuildProgress) (*pb.GuildProgress, error) {
+	ctx, span := observability.StartSpan(ctx, "CloudsaveStorage.SaveGuildProgress",
+		trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String(observability.AttrDBSystemName, "accelbyte.cloudsave"),
+		attribute.String(observability.AttrDBOperationName, "save"),
+		attribute.String(observability.AttrDBCollectionName, guildProgressCollection),
+		attribute.String(observability.AttrGuildID, value.GetGuildId()),
+	)
+
 	input := &admin_game_record.AdminPostGameRecordHandlerV1Params{
 		Body:      value,
 		Key:       key,
@@ -41,11 +57,13 @@ func (c *CloudsaveStorage) SaveGuildProgress(ctx context.Context, namespace stri
 	}
 	response, err := c.csStorage.AdminPostGameRecordHandlerV1Short(input)
 	if err != nil {
+		observability.RecordError(ctx, err, "cloudsave save guild progress failed")
 		return nil, err
 	}
 
 	guildProgress, err := parseResponseToGuildProgress(response)
 	if err != nil {
+		observability.RecordError(ctx, err, "failed to parse guild progress response")
 		return nil, err
 	}
 
@@ -53,6 +71,16 @@ func (c *CloudsaveStorage) SaveGuildProgress(ctx context.Context, namespace stri
 }
 
 func (c *CloudsaveStorage) GetGuildProgress(ctx context.Context, namespace string, key string) (*pb.GuildProgress, error) {
+	ctx, span := observability.StartSpan(ctx, "CloudsaveStorage.GetGuildProgress",
+		trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String(observability.AttrDBSystemName, "accelbyte.cloudsave"),
+		attribute.String(observability.AttrDBOperationName, "get"),
+		attribute.String(observability.AttrDBCollectionName, guildProgressCollection),
+	)
+
 	input := &admin_game_record.AdminGetGameRecordHandlerV1Params{
 		Key:       key,
 		Namespace: namespace,
@@ -60,11 +88,13 @@ func (c *CloudsaveStorage) GetGuildProgress(ctx context.Context, namespace strin
 	}
 	response, err := c.csStorage.AdminGetGameRecordHandlerV1Short(input)
 	if err != nil {
+		observability.RecordError(ctx, err, "cloudsave get guild progress failed")
 		return nil, status.Errorf(codes.Internal, "Error getting guild progress: %v", err)
 	}
 
 	guildProgress, err := parseResponseToGuildProgress(response)
 	if err != nil {
+		observability.RecordError(ctx, err, "failed to parse guild progress response")
 		return nil, err
 	}
 

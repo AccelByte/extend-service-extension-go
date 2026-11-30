@@ -8,8 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"extend-custom-guild-service/pkg/service"
-	"extend-custom-guild-service/pkg/storage"
 	"fmt"
 	"log"
 	"log/slog"
@@ -22,34 +20,29 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/go-openapi/loads"
-
-	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/cloudsave"
-
 	"extend-custom-guild-service/pkg/common"
-
-	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/repository"
+	"extend-custom-guild-service/pkg/observability"
+	pb "extend-custom-guild-service/pkg/pb"
+	"extend-custom-guild-service/pkg/service"
+	"extend-custom-guild-service/pkg/storage"
 
 	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/factory"
+	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/repository"
+	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/cloudsave"
 	"github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/service/iam"
+	sdkAuth "github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/utils/auth"
+	"github.com/go-openapi/loads"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	prometheusGrpc "github.com/grpc-ecosystem/go-grpc-prometheus"
 	"github.com/prometheus/client_golang/prometheus"
+	prometheusCollectors "github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"go.opentelemetry.io/contrib/propagators/b3"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
-
-	pb "extend-custom-guild-service/pkg/pb"
-
-	sdkAuth "github.com/AccelByte/accelbyte-go-sdk/services-api/pkg/utils/auth"
-	prometheusGrpc "github.com/grpc-ecosystem/go-grpc-prometheus"
-	prometheusCollectors "github.com/prometheus/client_golang/prometheus/collectors"
 )
 
 const (
@@ -61,46 +54,44 @@ const (
 
 var (
 	serviceName = "extend-app-service-extension"
+	appVersion  = common.GetEnv("APP_VERSION", "dev")
 	logLevelStr = common.GetEnv("LOG_LEVEL", "info")
-	basePath    = common.GetBasePath()
+	logFormat   = common.GetEnv("LOG_FORMAT", "json")
+	basePath    string
 )
 
-func parseSlogLevel(levelStr string) slog.Level {
-	switch strings.ToLower(levelStr) {
-	case "debug":
-		return slog.LevelDebug
-	case "info":
-		return slog.LevelInfo
-	case "warn", "warning":
-		return slog.LevelWarn
-	case "error", "fatal", "panic":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
-	}
-}
-
 func main() {
-	slogLevel := parseSlogLevel(logLevelStr)
-	opts := &slog.HandlerOptions{
-		Level: slogLevel,
-	}
-	handler := slog.NewJSONHandler(os.Stdout, opts)
-	logger := slog.New(handler)
-	slog.SetDefault(logger)
+	basePath = common.GetBasePath()
+
+	logger := observability.InitLogging(logFormat, logLevelStr)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// Set Tracer Provider. Observability never blocks boot — InitTracing starts the app normally
+	// with tracing disabled when no OTLP endpoint is configured.
+	// service.name is OTEL_SERVICE_NAME verbatim, so every language reports the same name for the
+	// same app. The Extend platform sets it to the app name.
+	if val := common.GetEnv("OTEL_SERVICE_NAME", ""); val != "" {
+		serviceName = val
+	}
+	shutdownTracing, err := observability.InitTracing(ctx, serviceName, appVersion, observability.AppTypeServiceExtension, common.GetNamespace())
+	if err != nil {
+		logger.WarnContext(ctx, "tracing disabled", slog.String("error", err.Error()))
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(shutdownCtx); err != nil {
+			logger.WarnContext(shutdownCtx, "tracing shutdown failed", slog.String("error", err.Error()))
+		}
+	}()
+
+	// Trace every outgoing HTTP call globally, including AGS SDK calls.
+	http.DefaultTransport = observability.NewTracingRoundTripper()
+
 	loggingOptions := []logging.Option{
 		logging.WithLogOnEvents(logging.StartCall, logging.FinishCall, logging.PayloadReceived, logging.PayloadSent),
-		logging.WithFieldsFromContext(func(ctx context.Context) logging.Fields {
-			if span := trace.SpanContextFromContext(ctx); span.IsSampled() {
-				return logging.Fields{"traceID", span.TraceID().String()}
-			}
-
-			return nil
-		}),
 		logging.WithLevels(logging.DefaultClientCodeToLevel),
 		logging.WithDurationField(logging.DurationToDurationField),
 	}
@@ -113,35 +104,6 @@ func main() {
 		prometheusGrpc.StreamServerInterceptor,
 		logging.StreamServerInterceptor(common.InterceptorLogger(logger), loggingOptions...),
 	}
-
-	// Set Tracer Provider
-	if val := common.GetEnv("OTEL_SERVICE_NAME", ""); val != "" {
-		serviceName = "extend-app-se-" + strings.ToLower(val)
-	}
-	tracerProvider, err := common.NewTracerProvider(serviceName)
-	if err != nil {
-		logger.Error("failed to create tracer provider", "error", err)
-		os.Exit(1)
-	}
-	otel.SetTracerProvider(tracerProvider)
-	defer func(ctx context.Context) {
-		if err := tracerProvider.Shutdown(ctx); err != nil {
-			logger.Error("failed to shutdown tracer provider", "error", err)
-			os.Exit(1)
-		}
-	}(ctx)
-
-	// Set Text Map Propagator
-	otel.SetTextMapPropagator(
-		propagation.NewCompositeTextMapPropagator(
-			b3.New(),
-			propagation.TraceContext{},
-			propagation.Baggage{},
-		),
-	)
-
-	// Set tracing HTTP transport globally so all outgoing HTTP calls are traced
-	http.DefaultTransport = common.NewTracingRoundTripper()
 
 	// Preparing the IAM authorization
 	var tokenRepo repository.TokenRepository = sdkAuth.DefaultTokenRepositoryImpl()
@@ -185,6 +147,17 @@ func main() {
 	if err != nil {
 		logger.Error("error unable to login using clientId and clientSecret", "error", err)
 		os.Exit(1)
+	}
+
+	// Check that this app's client can validate access tokens, so a missing permission shows up
+	// here instead of as denied requests
+	if common.Validator != nil {
+		appToken, err := tokenRepo.GetToken()
+		if err != nil || appToken.AccessToken == nil {
+			logger.Error("unable to read the app's access token to check its permissions", "error", err)
+		} else if err := common.CheckValidatorPermissions(*appToken.AccessToken); err != nil {
+			logger.Error("the app's client is missing permissions needed to validate access tokens, so requests may be denied", "error", err)
+		}
 	}
 
 	// Initialize the AccelByte CloudSave service
@@ -242,7 +215,6 @@ func main() {
 	}()
 	logger.Info("serving prometheus metrics", "port", metricsPort, "endpoint", metricsEndpoint)
 
-
 	// Start gRPC Server
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", grpcServerPort))
 	if err != nil {
@@ -280,11 +252,17 @@ func newGRPCGatewayHTTPServer(
 	// Add logging middleware
 	loggedMux := loggingMiddleware(logger, mux)
 
+	// Wrap with otelhttp so the gateway's HTTP hop gets a SERVER span and inbound
+	// W3C/B3 trace headers are extracted.
+	// It must wrap loggedMux, not the other way around, so the span is already in the
+	// request context by the time loggingMiddleware logs the trace_id.
+	tracedMux := otelhttp.NewHandler(loggedMux, "extend-gateway")
+
 	// Add CORS middleware as the outermost layer so that browser preflight
 	// (OPTIONS) requests are answered here before reaching the gateway mux.
 	// It is inert unless CORS_ENABLED=true, so behavior is unchanged by default.
 	corsConfig := common.LoadCORSConfigFromEnv()
-	corsHandler := common.NewCORSMiddleware(corsConfig, logger)(loggedMux)
+	corsHandler := common.NewCORSMiddleware(corsConfig, logger)(tracedMux)
 	if corsConfig.Active() {
 		logger.Info("CORS enabled",
 			"allowedOrigins", corsConfig.AllowedOrigins,
@@ -304,7 +282,8 @@ func loggingMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		next.ServeHTTP(w, r)
 		duration := time.Since(start)
-		logger.Info("HTTP request",
+		// The *Context variant is what lets trace_id/span_id attach to this line.
+		logger.InfoContext(r.Context(), "HTTP request",
 			"method", r.Method,
 			"path", r.URL.Path,
 			"duration", duration,
